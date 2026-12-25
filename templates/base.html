@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{% block title %}{{ app_name }}{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+
+    <header>
+        <a href="{{ url_for('home') }}" class="brand-link">
+            <span class="brand-badge">EV</span>
+            <span>Smart EV Charging Assistant</span>
+        </a>
+
+        <nav>
+            <a href="{{ url_for('home') }}">Home</a>
+            <a href="{{ url_for('stations.stations') }}">Nearby Stations</a>
+
+            {% if session.get('user_id') %}
+                <a href="{{ url_for('user.dashboard') }}">Dashboard</a>
+                <a href="{{ url_for('vehicle.vehicle') }}">My Vehicle</a>
+                <a href="{{ url_for('recommendation.recommendations') }}">Recommendations</a>
+                <a href="{{ url_for('reports.my_reports') }}">My Reports</a>
+                {% if session.get('is_admin') %}
+                    <a href="{{ url_for('stations.admin') }}">Admin</a>
+                {% endif %}
+                <span class="nav-user">Hi, {{ session.get('username') }}</span>
+                <a href="{{ url_for('user.logout') }}">Logout</a>
+            {% else %}
+                <a href="{{ url_for('user.login') }}">Login</a>
+                <a href="{{ url_for('user.register') }}">Register</a>
+            {% endif %}
+        </nav>
+    </header>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            <div class="alerts-wrap">
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        <p>Smart EV Charging Assistant &bull; Currently supporting Tiruppur district (expandable architecture) &bull; Powered by OpenStreetMap</p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>
+

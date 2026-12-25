@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }} — {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="form-container" style="text-align: center;">
+    <h1>{{ code }} — {{ title }}</h1>
+    <p>{{ message }}</p>
+    <div class="hero-actions">
+        <a href="{{ url_for('home') }}" class="btn">Go Home</a>
+        <a href="{{ url_for('stations.stations') }}" class="btn btn-secondary">Nearby Stations</a>
+    </div>
+</section>
+{% endblock %}
+

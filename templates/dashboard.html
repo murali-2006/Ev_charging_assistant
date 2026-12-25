@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>Welcome, {{ session.get('username') }}</h1>
+        <p>Manage your electric vehicle, find nearby stations in Tiruppur district, and plan safe charging stops.</p>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Active Vehicle</div>
+            <div class="stat-value" style="font-size: 1.25rem; margin-top: 8px;">
+                {% if active_vehicle %}
+                    {{ active_vehicle.vehicle_name }}
+                {% else %}
+                    Not set
+                {% endif %}
+            </div>
+            {% if active_vehicle %}
+                <p style="font-size: 0.85rem; color: #5b6b7a; margin-top: 4px;">
+                    {{ active_vehicle.battery_capacity }} kWh &bull; {{ active_vehicle.connector_type }}
+                </p>
+            {% endif %}
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-label">Saved Vehicles</div>
+            <div class="stat-value">{{ vehicle_count }}</div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-label">DB Stations</div>
+            <div class="stat-value">{{ station_count }}</div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-label">My Reports</div>
+            <div class="stat-value">{{ report_count }}</div>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+        <div class="action-card">
+            <div>
+                <h3>Find Nearby Stations</h3>
+                <p>Use your live GPS location to view Tiruppur district stations on an interactive map with compatibility checks.</p>
+            </div>
+            <a href="{{ url_for('stations.stations') }}" class="btn">Open Station Map</a>
+        </div>
+
+        <div class="action-card">
+            <div>
+                <h3>Smart Recommendations</h3>
+                <p>Enter your battery percentage to find compatible, reachable stations with estimated cost and charging time.</p>
+            </div>
+            <a href="{{ url_for('recommendation.recommendations') }}" class="btn">Get Recommendations</a>
+        </div>
+
+        <div class="action-card">
+            <div>
+                <h3>My Vehicle</h3>
+                <p>Add, edit, delete, or switch your active EV details including battery capacity, connector, and max power.</p>
+            </div>
+            <a href="{{ url_for('vehicle.vehicle') }}" class="btn btn-secondary">Manage Vehicles</a>
+        </div>
+
+        <div class="action-card">
+            <div>
+                <h3>My Reports</h3>
+                <p>Report closed, unavailable, or inaccurate station information and track administrator review status.</p>
+            </div>
+            <a href="{{ url_for('reports.my_reports') }}" class="btn btn-secondary">View &amp; Submit Reports</a>
+        </div>
+
+        {% if session.get('is_admin') %}
+        <div class="action-card">
+            <div>
+                <h3>Admin Dashboard</h3>
+                <p>Review user reports, manage manually verified charging stations, and monitor application totals.</p>
+            </div>
+            <a href="{{ url_for('stations.admin') }}" class="btn">Open Admin Panel</a>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>Quick GPS Check</h2>
+        <p style="color: #5b6b7a; margin-bottom: 14px;">
+            Verify that your browser can detect your current location before opening the map.
+        </p>
+        <button type="button" id="location-btn">Detect My Location</button>
+        <div id="location-result" style="margin-top: 14px;"></div>
+    </div>
+</div>
+{% endblock %}

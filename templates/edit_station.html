@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Edit Station — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="form-container wide">
+        <h1>Edit Charging Station</h1>
+        <p>Update verified charging station information.</p>
+
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="station_name">Station Name *</label>
+                    <input type="text" id="station_name" name="station_name"
+                           value="{{ station.station_name }}" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="operator">Operator</label>
+                    <input type="text" id="operator" name="operator"
+                           value="{{ station.operator or '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="location">Location *</label>
+                    <input type="text" id="location" name="location"
+                           value="{{ station.location }}" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="district_code">District *</label>
+                    <select id="district_code" name="district_code" required>
+                        {% for code, d in districts.items() %}
+                            <option value="{{ code }}" {% if (station.district_code or 'tiruppur') == code %}selected{% endif %}>
+                                {{ d.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="latitude">Latitude</label>
+                    <input type="number" step="any" min="-90" max="90" id="latitude" name="latitude"
+                           value="{{ station.latitude if station.latitude is not none else '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="longitude">Longitude</label>
+                    <input type="number" step="any" min="-180" max="180" id="longitude" name="longitude"
+                           value="{{ station.longitude if station.longitude is not none else '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="charger_type">Charger Type *</label>
+                    <select id="charger_type" name="charger_type" required>
+                        {% for conn in connector_options %}
+                            <option value="{{ conn }}" {% if station.charger_type == conn %}selected{% endif %}>
+                                {{ conn }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="charging_speed">Charging Speed (kW) *</label>
+                    <input type="number" step="0.1" id="charging_speed" name="charging_speed"
+                           value="{{ station.charging_speed }}" min="0.5" max="1000" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="availability">Availability *</label>
+                    <select id="availability" name="availability" required>
+                        <option value="Available" {% if station.availability == 'Available' %}selected{% endif %}>Available</option>
+                        <option value="Unavailable" {% if station.availability == 'Unavailable' %}selected{% endif %}>Unavailable</option>
+                        <option value="Unknown" {% if station.availability == 'Unknown' %}selected{% endif %}>Unknown</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="price_per_kwh">Verified Price (₹ / kWh)</label>
+                    <input type="number" step="0.01" min="0" max="500" id="price_per_kwh" name="price_per_kwh"
+                           value="{{ station.price_per_kwh if station.price_per_kwh is not none else '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="osm_id">Linked OSM ID (optional)</label>
+                    <input type="text" id="osm_id" name="osm_id"
+                           value="{{ station.osm_id or '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="source_name">Source Name</label>
+                    <input type="text" id="source_name" name="source_name"
+                           value="{{ station.source_name or '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="source_url">Source URL</label>
+                    <input type="url" id="source_url" name="source_url"
+                           value="{{ station.source_url or '' }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="verification_status">Verification Status *</label>
+                    {% set v_status = station.verification_status or ('VERIFIED' if station.verified else 'NEEDS_REVIEW') %}
+                    <select id="verification_status" name="verification_status" required>
+                        <option value="VERIFIED" {% if v_status == 'VERIFIED' %}selected{% endif %}>VERIFIED</option>
+                        <option value="NEEDS_REVIEW" {% if v_status == 'NEEDS_REVIEW' %}selected{% endif %}>NEEDS_REVIEW</option>
+                        <option value="REJECTED" {% if v_status == 'REJECTED' %}selected{% endif %}>REJECTED</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="station-actions">
+                <button type="submit">Update Station</button>
+                <a href="{{ url_for('stations.admin') }}" class="btn btn-secondary">Back to Admin Dashboard</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,470 @@
+{% extends "base.html" %}
+{% block title %}Nearby EV Charging Stations — {{ app_name }}{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>Find Nearby EV Charging Stations</h1>
+        <p>
+            Automatically detects your live GPS location and searches within the supported district boundary
+            (currently: <strong>{% for d in enabled_districts %}{{ d.name }}{% if not loop.last %}, {% endif %}{% endfor %}</strong>).
+        </p>
+    </div>
+
+    {% if active_vehicle %}
+        <div class="alert alert-info">
+            Checking connector compatibility against your active vehicle:
+            <strong>{{ active_vehicle.vehicle_name }}</strong>
+            ({{ active_vehicle.battery_capacity }} kWh &bull; {{ active_vehicle.connector_type }}).
+            <a href="{{ url_for('vehicle.vehicle') }}">Change vehicle</a>
+        </div>
+    {% elif session.get('user_id') %}
+        <div class="alert alert-warning">
+            No vehicle saved yet. <a href="{{ url_for('vehicle.vehicle') }}">Add your EV</a> to check station connector compatibility.
+        </div>
+    {% else %}
+        <div class="alert alert-info">
+            <a href="{{ url_for('user.login') }}">Login</a> and save your EV to see personalized connector compatibility and smart recommendations.
+        </div>
+    {% endif %}
+
+    <div class="controls-bar">
+        <div class="form-group">
+            <label for="search-radius">Search Radius</label>
+            <select id="search-radius">
+                <option value="5000" {% if default_radius_m == 5000 %}selected{% endif %}>5 km</option>
+                <option value="10000" {% if default_radius_m == 10000 %}selected{% endif %}>10 km</option>
+                <option value="15000" {% if default_radius_m == 15000 %}selected{% endif %}>15 km</option>
+                <option value="25000" {% if default_radius_m == 25000 %}selected{% endif %}>25 km</option>
+                <option value="50000" {% if default_radius_m == 50000 %}selected{% endif %}>50 km</option>
+            </select>
+        </div>
+
+        <button type="button" id="find-location">Detect My Location &amp; Search</button>
+        <button type="button" id="manual-pin-btn" class="btn btn-secondary">Pick Location on Map</button>
+        <button type="button" id="toggle-all-btn" class="btn btn-secondary hidden">Show All Stations</button>
+    </div>
+
+    <div class="controls-bar" style="padding: 12px 18px;">
+        <div class="form-group" style="min-width: 170px;">
+            <label for="manual-lat">Latitude (selected)</label>
+            <input type="number" step="any" min="-90" max="90" id="manual-lat" placeholder="e.g., 11.1085">
+        </div>
+        <div class="form-group" style="min-width: 170px;">
+            <label for="manual-lon">Longitude (selected)</label>
+            <input type="number" step="any" min="-180" max="180" id="manual-lon" placeholder="e.g., 77.3411">
+        </div>
+        <button type="button" id="search-manual-coords" class="btn btn-secondary">Search Coordinates</button>
+    </div>
+
+    <div id="location-status" class="alert alert-info">
+        Click <strong>Detect My Location &amp; Search</strong> to use your browser location, or click <strong>Pick Location on Map</strong> if your laptop/network reports an inaccurate location.
+    </div>
+    <p id="location-info" style="font-size: 0.88rem; color: #5b6b7a; margin-bottom: 8px;"></p>
+
+    <div id="map"></div>
+
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+        <h2 style="color: #0f2e2b;" id="results-heading">Nearby Charging Stations</h2>
+        <span id="results-summary" style="font-size: 0.9rem; color: #5b6b7a;"></span>
+    </div>
+
+    <div id="nearby-stations" class="stations-grid">
+        <div class="empty-state">
+            Detect your current GPS location or pick a point on the map to discover nearby charging stations.
+        </div>
+    </div>
+
+    <div class="disclaimer-note">
+        <strong>Data Note:</strong> OpenStreetMap data is community-maintained and may not include every charging station.
+        Unverified availability and tariffs are always shown as <em>Unknown</em> or <em>Not specified</em>.
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    const enabledDistricts = {{ enabled_districts | tojson }};
+    const initialVisibleCount = {{ initial_visible | int }};
+    const unsupportedAreaMessage = {{ unsupported_area_message | tojson }};
+
+    // Initialize map centered over Tiruppur region initially (does NOT replace user GPS!)
+    const map = L.map('map').setView([11.1085, 77.3411], 9);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const boundaryLayer = L.layerGroup().addTo(map);
+    const stationLayer = L.layerGroup().addTo(map);
+
+    let userMarker = null;
+    let searchCircle = null;
+    let currentUserLat = null;
+    let currentUserLon = null;
+    let latestStations = [];
+    let showingAll = false;
+    let manualPickMode = false;
+
+    const findBtn = document.getElementById('find-location');
+    const manualPinBtn = document.getElementById('manual-pin-btn');
+    const manualLatInput = document.getElementById('manual-lat');
+    const manualLonInput = document.getElementById('manual-lon');
+    const searchManualBtn = document.getElementById('search-manual-coords');
+    const radiusSelect = document.getElementById('search-radius');
+    const toggleAllBtn = document.getElementById('toggle-all-btn');
+    const statusBox = document.getElementById('location-status');
+    const locationInfo = document.getElementById('location-info');
+    const resultsHeading = document.getElementById('results-heading');
+    const resultsSummary = document.getElementById('results-summary');
+    const stationsContainer = document.getElementById('nearby-stations');
+
+    // Load configured district boundary polygon(s) onto the map
+    enabledDistricts.forEach(async function (dist) {
+        try {
+            const resp = await fetch(`/api/districts/${encodeURIComponent(dist.code)}/boundary`);
+            if (!resp.ok) return;
+            const payload = await resp.json();
+            if (!payload.success || !payload.geojson) return;
+            const poly = L.geoJSON(payload.geojson, {
+                style: {
+                    color: '#0f766e',
+                    weight: 2.5,
+                    fillColor: '#10b981',
+                    fillOpacity: 0.06,
+                    dashArray: '6, 4'
+                }
+            }).addTo(boundaryLayer);
+            poly.bindTooltip(payload.name + ' District (Supported Area)', { sticky: true });
+        } catch (err) {
+            console.warn('Could not render district boundary:', err);
+        }
+    });
+
+    function setStatus(type, htmlMessage) {
+        statusBox.className = 'alert alert-' + type;
+        statusBox.innerHTML = htmlMessage;
+    }
+
+    function renderMarkers(stationsList) {
+        stationLayer.clearLayers();
+        const escape = window.EVApp.escapeHTML;
+
+        stationsList.forEach(function (station) {
+            if (typeof station.latitude !== 'number' || typeof station.longitude !== 'number') {
+                return;
+            }
+            const marker = L.marker([station.latitude, station.longitude]);
+            const compatText = station.compatibility ? station.compatibility.status : 'Compatibility unknown';
+            const dirLink = (currentUserLat !== null && currentUserLon !== null)
+                ? `<br><a href="${window.EVApp.directionsUrl(currentUserLat, currentUserLon, station.latitude, station.longitude)}" target="_blank" rel="noopener noreferrer">Get Directions</a>`
+                : '';
+
+            marker.bindPopup(`
+                <div style="min-width:190px;">
+                    <strong>${escape(station.name)}</strong><br>
+                    <span>Source: ${escape(station.source)}${station.verified ? ' (Verified)' : ''}</span><br>
+                    <span>Socket: ${escape(station.socket_type || station.charger_type || 'Not specified')}</span><br>
+                    <span>Power: ${escape(station.charging_speed || 'Not specified')}</span><br>
+                    <span>Status: ${escape(station.availability || 'Unknown')}</span><br>
+                    <span>Compatibility: ${escape(compatText)}</span>
+                    ${typeof station.distance_km === 'number' ? `<br><span>Distance: ${station.distance_km.toFixed(2)} km</span>` : ''}
+                    ${dirLink}
+                </div>
+            `);
+            marker.addTo(stationLayer);
+        });
+    }
+
+    function renderStationCards() {
+        const escape = window.EVApp.escapeHTML;
+        stationsContainer.innerHTML = '';
+
+        if (!latestStations.length) {
+            toggleAllBtn.classList.add('hidden');
+            resultsSummary.textContent = '';
+            stationsContainer.innerHTML =
+                '<div class="empty-state">No charging stations found in this search area. Try increasing the search radius.</div>';
+            return;
+        }
+
+        const visible = showingAll ? latestStations : latestStations.slice(0, initialVisibleCount);
+        resultsHeading.textContent = showingAll
+            ? `All Charging Stations (${latestStations.length})`
+            : `Nearest Charging Stations (${visible.length} of ${latestStations.length})`;
+        resultsSummary.textContent = `Sorted by distance from your GPS location`;
+
+        if (latestStations.length > initialVisibleCount) {
+            toggleAllBtn.classList.remove('hidden');
+            toggleAllBtn.textContent = showingAll
+                ? `Show Nearest ${initialVisibleCount}`
+                : `Show All Stations (${latestStations.length})`;
+        } else {
+            toggleAllBtn.classList.add('hidden');
+        }
+
+        visible.forEach(function (station) {
+            const card = document.createElement('div');
+            card.className = 'station-card';
+
+            const compat = station.compatibility || { status: 'Compatibility unknown', code: 'unknown', reason: '' };
+            const sourceBadge = station.verified
+                ? '<span class="badge badge-info">Database &bull; Verified</span>'
+                : `<span class="badge badge-neutral">${escape(station.source)}</span>`;
+
+            const compatBadge = `<span class="${window.EVApp.compatibilityBadgeClass(compat.code)}">${escape(compat.status)}</span>`;
+            const radiusKm = (Number(radiusSelect.value) || 15000) / 1000;
+            const outOfRadiusBadge = station.within_radius === false
+                ? `<span class="badge badge-warning">Outside ${radiusKm} km radius</span>`
+                : '';
+
+            const dirBtn = (currentUserLat !== null && currentUserLon !== null)
+                ? `<a class="btn btn-sm" href="${window.EVApp.directionsUrl(currentUserLat, currentUserLon, station.latitude, station.longitude)}" target="_blank" rel="noopener noreferrer">Directions</a>`
+                : '';
+
+            const repBtn = `<a class="btn btn-secondary btn-sm" href="${window.EVApp.reportUrl(station)}">Report Issue</a>`;
+
+            card.innerHTML = `
+                <div>
+                    <div class="station-meta">
+                        ${sourceBadge}
+                        ${compatBadge}
+                        ${outOfRadiusBadge}
+                    </div>
+                    <h3>${escape(station.name)}</h3>
+                    <p><strong>Distance:</strong> ${typeof station.distance_km === 'number' ? station.distance_km.toFixed(2) + ' km' : 'N/A'}</p>
+                    <p><strong>Operator:</strong> ${escape(station.operator || 'Not specified')}</p>
+                    <p><strong>Location:</strong> ${escape(station.location || 'Not specified')}</p>
+                    <p><strong>Socket Type:</strong> ${escape(station.socket_type || station.charger_type || 'Not specified')}</p>
+                    <p><strong>Charging Power:</strong> ${escape(station.charging_speed || 'Not specified')}</p>
+                    <p><strong>Capacity:</strong> ${escape(station.capacity || 'Not specified')}</p>
+                    <p><strong>Fee:</strong> ${escape(station.fee || 'Not specified')}</p>
+                    <p><strong>Availability:</strong> ${escape(station.availability || 'Unknown')}</p>
+                    ${station.opening_hours && station.opening_hours !== 'Not specified' ? `<p><strong>Hours:</strong> ${escape(station.opening_hours)}</p>` : ''}
+                    ${compat.reason ? `<p style="font-size:0.82rem;color:#5b6b7a;"><em>${escape(compat.reason)}</em></p>` : ''}
+                </div>
+                <div class="station-actions">
+                    ${dirBtn}
+                    ${repBtn}
+                </div>
+            `;
+            stationsContainer.appendChild(card);
+        });
+    }
+
+    async function searchAroundUser(lat, lon) {
+        const radius = Number(radiusSelect.value) || 15000;
+        showingAll = false;
+
+        if (searchCircle) {
+            map.removeLayer(searchCircle);
+        }
+        searchCircle = L.circle([lat, lon], {
+            radius: radius,
+            color: '#0f766e',
+            weight: 1.5,
+            fillColor: '#14b8a6',
+            fillOpacity: 0.08
+        }).addTo(map);
+
+        setStatus(
+            'info',
+            `<span class="spinner"></span>Checking district boundary and searching stations within ${radius / 1000} km...`
+        );
+
+        try {
+            const url = `/api/nearby-stations?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&radius=${encodeURIComponent(radius)}`;
+            const response = await fetch(url);
+            let data = null;
+            try {
+                data = await response.json();
+            } catch (_parseErr) {
+                data = null;
+            }
+
+            if (!data) {
+                latestStations = [];
+                stationLayer.clearLayers();
+                renderStationCards();
+                setStatus(
+                    'danger',
+                    `Unexpected server response (HTTP ${response.status}). Please try again.`
+                );
+                return;
+            }
+
+            if (response.status === 422 || data.outside_supported_area) {
+                latestStations = [];
+                stationLayer.clearLayers();
+                if (searchCircle) {
+                    map.removeLayer(searchCircle);
+                    searchCircle = null;
+                }
+                toggleAllBtn.classList.add('hidden');
+                resultsHeading.textContent = 'Area Not Supported Yet';
+                resultsSummary.textContent = '';
+                const areaMsg = data.error || unsupportedAreaMessage;
+                stationsContainer.innerHTML =
+                    `<div class="empty-state">${window.EVApp.escapeHTML(areaMsg)}<br><small style="display:block;margin-top:8px;">If you are physically inside Tiruppur district, your browser or network (Wi-Fi/ISP/VPN) may be reporting an inaccurate location. Try a mobile device with GPS or check Windows Location Services.</small></div>`;
+                setStatus(
+                    'warning',
+                    window.EVApp.escapeHTML(areaMsg) +
+                    `<br><small>Reported coordinates: ${lat.toFixed(6)}, ${lon.toFixed(6)}</small>`
+                );
+                return;
+            }
+
+            if (Array.isArray(data.stations)) {
+                latestStations = data.stations;
+                renderMarkers(latestStations);
+                renderStationCards();
+            }
+
+            if (!response.ok || data.overpass_ok === false) {
+                setStatus(
+                    'warning',
+                    window.EVApp.escapeHTML(
+                        data.error ||
+                        'Live OpenStreetMap services are unavailable right now. Showing database stations as fallback.'
+                    ) +
+                    ` (${data.db_count || 0} database station${(data.db_count || 0) === 1 ? '' : 's'} shown.)`
+                );
+                return;
+            }
+
+            const cacheTag = data.cached ? ' (cached)' : '';
+            setStatus(
+                'success',
+                `Found <strong>${data.count}</strong> station${data.count === 1 ? '' : 's'} in <strong>${window.EVApp.escapeHTML(data.district.name)}</strong> district ` +
+                `(${data.osm_count} OpenStreetMap${cacheTag}, ${data.db_count} Database) within ${radius / 1000} km.`
+            );
+        } catch (err) {
+            console.error('Station search failed:', err);
+            latestStations = [];
+            renderStationCards();
+            setStatus(
+                'danger',
+                'Could not reach the charging station service: ' + window.EVApp.escapeHTML(err.message)
+            );
+        }
+    }
+
+    findBtn.addEventListener('click', async function () {
+        findBtn.disabled = true;
+        setStatus('info', '<span class="spinner"></span>Detecting your current location...');
+        locationInfo.textContent = '';
+
+        try {
+            const pos = await window.EVApp.detectLocation();
+            currentUserLat = pos.lat;
+            currentUserLon = pos.lon;
+            if (manualLatInput) manualLatInput.value = pos.lat.toFixed(6);
+            if (manualLonInput) manualLonInput.value = pos.lon.toFixed(6);
+
+            const accText = pos.accuracy !== null ? `±${Math.round(pos.accuracy)} meters` : 'unavailable';
+            const timeText = new Date(pos.timestamp).toLocaleTimeString();
+            const accWarning = window.EVApp.formatAccuracyWarning(pos);
+
+            locationInfo.textContent =
+                `Detected Coordinates: ${pos.lat.toFixed(6)}, ${pos.lon.toFixed(6)} | Accuracy: ${accText} | Captured: ${timeText}` +
+                (accWarning ? ` — ${accWarning}` : '');
+
+            if (userMarker) {
+                map.removeLayer(userMarker);
+            }
+            userMarker = L.marker([pos.lat, pos.lon])
+                .addTo(map)
+                .bindPopup(`Your Detected Location<br>${pos.lat.toFixed(6)}, ${pos.lon.toFixed(6)}<br>Accuracy: ${accText}`)
+                .openPopup();
+
+            map.setView([pos.lat, pos.lon], 12);
+            await searchAroundUser(pos.lat, pos.lon);
+        } catch (err) {
+            locationInfo.textContent = '';
+            setStatus('danger', window.EVApp.escapeHTML(err.message));
+        } finally {
+            findBtn.disabled = false;
+        }
+    });
+
+    // Optional manual map pin fallback (explicit user action; still validated against Tiruppur boundary)
+    function setManualPickMode(enabled) {
+        manualPickMode = enabled;
+        map.getContainer().style.cursor = enabled ? 'crosshair' : '';
+        manualPinBtn.textContent = enabled ? 'Cancel Map Selection' : 'Pick Location on Map';
+        if (enabled) {
+            setStatus(
+                'info',
+                'Manual selection active: <strong>click anywhere on the map</strong> (inside Tiruppur district boundary) to update Latitude/Longitude and search nearby stations.'
+            );
+        }
+    }
+
+    manualPinBtn.addEventListener('click', function () {
+        setManualPickMode(!manualPickMode);
+    });
+
+    async function applyManualCoordinates(lat, lon) {
+        currentUserLat = lat;
+        currentUserLon = lon;
+        if (manualLatInput) manualLatInput.value = lat.toFixed(6);
+        if (manualLonInput) manualLonInput.value = lon.toFixed(6);
+
+        locationInfo.textContent =
+            `Manual Map Selection (not GPS): ${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+
+        if (userMarker) {
+            map.removeLayer(userMarker);
+        }
+        userMarker = L.marker([lat, lon])
+            .addTo(map)
+            .bindPopup(`Manually Selected Location<br>${lat.toFixed(6)}, ${lon.toFixed(6)}`)
+            .openPopup();
+
+        map.setView([lat, lon], Math.max(map.getZoom(), 12));
+        await searchAroundUser(lat, lon);
+    }
+
+    map.on('click', async function (e) {
+        if (!manualPickMode) return;
+        const lat = e.latlng.lat;
+        const lon = e.latlng.lng;
+        setManualPickMode(false);
+        await applyManualCoordinates(lat, lon);
+    });
+
+    if (searchManualBtn) {
+        searchManualBtn.addEventListener('click', async function () {
+            const lat = Number(manualLatInput.value);
+            const lon = Number(manualLonInput.value);
+            if (
+                manualLatInput.value.trim() === '' ||
+                manualLonInput.value.trim() === '' ||
+                !Number.isFinite(lat) || !Number.isFinite(lon) ||
+                lat < -90 || lat > 90 || lon < -180 || lon > 180
+            ) {
+                setStatus('danger', 'Please enter valid latitude (-90 to 90) and longitude (-180 to 180), or click Pick Location on Map.');
+                return;
+            }
+            setManualPickMode(false);
+            await applyManualCoordinates(lat, lon);
+        });
+    }
+
+    radiusSelect.addEventListener('change', function () {
+        if (currentUserLat !== null && currentUserLon !== null) {
+            searchAroundUser(currentUserLat, currentUserLon);
+        }
+    });
+
+    toggleAllBtn.addEventListener('click', function () {
+        showingAll = !showingAll;
+        renderStationCards();
+    });
+</script>
+{% endblock %}

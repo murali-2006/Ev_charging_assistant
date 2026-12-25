@@ -1,0 +1,351 @@
+{% extends "base.html" %}
+{% block title %}Smart Recommendations — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>Smart Charging Recommendations</h1>
+        <p>
+            Uses your live GPS location, active vehicle details, and current battery level to prioritize
+            compatible, reachable stations in Tiruppur district with estimated charging cost and time.
+        </p>
+    </div>
+
+    {% if not vehicles %}
+        <div class="alert alert-warning">
+            You don't have any vehicles saved yet.
+            <a href="{{ url_for('vehicle.vehicle') }}"><strong>Add your EV first</strong></a> to generate recommendations.
+        </div>
+    {% endif %}
+
+    <div class="form-container wide">
+        <h2>Battery &amp; Trip Inputs</h2>
+        <p>Enter your current battery percentage and optional tariff/efficiency assumptions.</p>
+
+        <form id="rec-form">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="rec-vehicle">Vehicle *</label>
+                    <select id="rec-vehicle" required {% if not vehicles %}disabled{% endif %}>
+                        {% for v in vehicles %}
+                            <option value="{{ v.id }}" {% if v.is_active %}selected{% endif %}
+                                    data-efficiency="{{ v.efficiency_km_per_kwh if v.efficiency_km_per_kwh is not none else '' }}">
+                                {{ v.vehicle_name }} ({{ v.battery_capacity }} kWh &bull; {{ v.connector_type }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="rec-current-battery">Current Battery (%) *</label>
+                    <input type="number" id="rec-current-battery" min="0" max="100" step="1" value="25" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="rec-target-battery">Target Battery (%) *</label>
+                    <input type="number" id="rec-target-battery" min="1" max="100" step="1" value="80" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="rec-efficiency">Efficiency (km/kWh)</label>
+                    <input type="number" id="rec-efficiency" min="1" max="30" step="0.1"
+                           placeholder="Default: {{ default_efficiency }} km/kWh">
+                    <span class="form-hint">Leave blank to use saved vehicle efficiency or {{ default_efficiency }} km/kWh.</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="rec-price">Estimated Price (₹ / kWh)</label>
+                    <input type="number" id="rec-price" min="0" max="500" step="0.5"
+                           placeholder="Optional (e.g., 18)">
+                    <span class="form-hint">Used only when station lacks a verified tariff. Leave blank if unknown.</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="rec-radius">Search Radius</label>
+                    <select id="rec-radius">
+                        <option value="10000">10 km</option>
+                        <option value="15000" {% if default_radius_m == 15000 %}selected{% endif %}>15 km</option>
+                        <option value="25000">25 km</option>
+                        <option value="50000">50 km</option>
+                    </select>
+                </div>
+            </div>
+
+            <button type="submit" id="rec-submit-btn" {% if not vehicles %}disabled{% endif %}>
+                Detect GPS &amp; Recommend Stations
+            </button>
+        </form>
+    </div>
+
+    <div id="rec-status" class="alert alert-info hidden"></div>
+
+    <div id="rec-summary" class="hidden">
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Remaining Energy</div>
+                <div class="stat-value" id="sum-remaining">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Estimated Range</div>
+                <div class="stat-value" id="sum-range">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Safe Range ({{ safety_buffer_pct }}%)</div>
+                <div class="stat-value" id="sum-safe-range">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Energy Needed</div>
+                <div class="stat-value" id="sum-required">-</div>
+            </div>
+        </div>
+
+        <div id="rec-warning" class="alert alert-warning hidden"></div>
+
+        <h2 style="color: #0f2e2b; margin: 18px 0 10px;">Recommended Stations</h2>
+        <div id="rec-list" class="stations-grid"></div>
+
+        <div id="other-wrap" class="hidden" style="margin-top: 28px;">
+            <h2 style="color: #0f2e2b; margin-bottom: 8px;">Other Nearby Stations (Not Recommended)</h2>
+            <p style="color: #5b6b7a; font-size: 0.9rem; margin-bottom: 10px;">
+                These stations are out of estimated range, incompatible with your connector, or marked unavailable.
+            </p>
+            <div id="other-list" class="stations-grid"></div>
+        </div>
+
+        <div class="disclaimer-note" id="rec-disclaimer"></div>
+    </div>
+
+    <!-- Standalone Charging Cost & Time Calculator -->
+    <div class="card" style="margin-top: 34px;">
+        <h2>Quick Charging Cost &amp; Time Calculator</h2>
+        <p style="color: #5b6b7a; margin-bottom: 16px;">
+            Estimate energy required, cost, and approximate charging time for any battery and charger power.
+        </p>
+
+        <form id="calc-form">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="calc-cap">Battery Capacity (kWh) *</label>
+                    <input type="number" id="calc-cap" min="1" max="300" step="0.1" value="40" required>
+                </div>
+                <div class="form-group">
+                    <label for="calc-cur">Current Battery (%) *</label>
+                    <input type="number" id="calc-cur" min="0" max="100" step="1" value="20" required>
+                </div>
+                <div class="form-group">
+                    <label for="calc-tgt">Target Battery (%) *</label>
+                    <input type="number" id="calc-tgt" min="1" max="100" step="1" value="80" required>
+                </div>
+                <div class="form-group">
+                    <label for="calc-price">Electricity Price (₹ / kWh)</label>
+                    <input type="number" id="calc-price" min="0" max="500" step="0.5" placeholder="Leave blank if unknown">
+                </div>
+                <div class="form-group">
+                    <label for="calc-sp">Station Power (kW)</label>
+                    <input type="number" id="calc-sp" min="0.5" max="1000" step="0.1" placeholder="e.g., 60">
+                </div>
+                <div class="form-group">
+                    <label for="calc-vp">Vehicle Max Power (kW)</label>
+                    <input type="number" id="calc-vp" min="0.5" max="500" step="0.1" placeholder="e.g., 50">
+                </div>
+            </div>
+            <button type="submit" class="btn-secondary">Calculate Estimate</button>
+        </form>
+
+        <div id="calc-output" class="alert alert-info hidden" style="margin-top: 16px;"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const recForm = document.getElementById('rec-form');
+    const recStatus = document.getElementById('rec-status');
+    const recSummary = document.getElementById('rec-summary');
+    const recWarning = document.getElementById('rec-warning');
+    const recList = document.getElementById('rec-list');
+    const otherWrap = document.getElementById('other-wrap');
+    const otherList = document.getElementById('other-list');
+    const recSubmitBtn = document.getElementById('rec-submit-btn');
+    const recDisclaimer = document.getElementById('rec-disclaimer');
+
+    function setRecStatus(type, html) {
+        recStatus.className = 'alert alert-' + type;
+        recStatus.innerHTML = html;
+        recStatus.classList.remove('hidden');
+    }
+
+    function buildRecCard(station, userLat, userLon) {
+        const escape = window.EVApp.escapeHTML;
+        const compat = station.compatibility || { status: 'Compatibility unknown', code: 'unknown' };
+        const card = document.createElement('div');
+        card.className = 'station-card';
+
+        const reasonsHtml = (station.recommendation_reasons || [])
+            .map(r => `<li>${escape(r)}</li>`)
+            .join('');
+
+        card.innerHTML = `
+            <div>
+                <div class="station-meta">
+                    <span class="${window.EVApp.reachabilityBadgeClass(station.reach_code)}">${escape(station.reachability)}</span>
+                    <span class="${window.EVApp.compatibilityBadgeClass(compat.code)}">${escape(compat.status)}</span>
+                    <span class="badge badge-neutral">${escape(station.source)}${station.verified ? ' • Verified' : ''}</span>
+                </div>
+                <h3>${escape(station.name)}</h3>
+                <p><strong>Distance:</strong> ${station.distance_km.toFixed(2)} km</p>
+                <p><strong>Socket:</strong> ${escape(station.socket_type || 'Not specified')} &bull; <strong>Power:</strong> ${escape(station.charging_speed || 'Not specified')}</p>
+                <p><strong>Availability:</strong> ${escape(station.availability || 'Unknown')}</p>
+                <p><strong>Est. Cost:</strong> ${escape(station.cost_estimate.label)}</p>
+                <p><strong>Est. Time:</strong> ${escape(station.time_estimate.label)}</p>
+                <p style="font-size:0.8rem;color:#5b6b7a;"><em>${escape(station.time_estimate.note)}</em></p>
+                <p style="margin-top:8px;font-size:0.88rem;"><strong>Why:</strong></p>
+                <ul class="reason-list">${reasonsHtml}</ul>
+            </div>
+            <div class="station-actions">
+                <a class="btn btn-sm" href="${window.EVApp.directionsUrl(userLat, userLon, station.latitude, station.longitude)}" target="_blank" rel="noopener noreferrer">Directions</a>
+                <a class="btn btn-secondary btn-sm" href="${window.EVApp.reportUrl(station)}">Report Issue</a>
+            </div>
+        `;
+        return card;
+    }
+
+    if (recForm) {
+        recForm.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            recSubmitBtn.disabled = true;
+            recSummary.classList.add('hidden');
+            setRecStatus('info', '<span class="spinner"></span>Detecting your GPS location...');
+
+            try {
+                const pos = await window.EVApp.detectLocation();
+                setRecStatus('info', '<span class="spinner"></span>Analyzing nearby stations and your battery range...');
+
+                const payload = {
+                    lat: pos.lat,
+                    lon: pos.lon,
+                    radius: Number(document.getElementById('rec-radius').value),
+                    vehicle_id: Number(document.getElementById('rec-vehicle').value),
+                    current_battery: Number(document.getElementById('rec-current-battery').value),
+                    target_battery: Number(document.getElementById('rec-target-battery').value),
+                    efficiency_km_per_kwh: document.getElementById('rec-efficiency').value || null,
+                    price_per_kwh: document.getElementById('rec-price').value || null
+                };
+
+                const resp = await fetch('/api/recommendations', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': window.EVApp.getCsrfToken()
+                    },
+                    body: JSON.stringify(payload)
+                });
+                let data = null;
+                try {
+                    data = await resp.json();
+                } catch (_parseErr) {
+                    data = null;
+                }
+
+                if (!data) {
+                    setRecStatus('danger', `Unexpected server response (HTTP ${resp.status}). Please try again.`);
+                    return;
+                }
+
+                if (!resp.ok || !data.success) {
+                    const accText = pos.accuracy !== null ? `±${Math.round(pos.accuracy)} m` : 'unknown';
+                    const accWarning = window.EVApp.formatAccuracyWarning(pos);
+                    const extra = (resp.status === 422 || data.outside_supported_area)
+                        ? `<br><small>Reported coordinates: ${pos.lat.toFixed(6)}, ${pos.lon.toFixed(6)} (accuracy: ${accText}). ${window.EVApp.escapeHTML(accWarning)}</small>`
+                        : '';
+                    setRecStatus(
+                        (resp.status === 422 || data.outside_supported_area) ? 'warning' : 'danger',
+                        window.EVApp.escapeHTML(data.error || 'Could not compute recommendations.') + extra
+                    );
+                    return;
+                }
+
+                if (data.fallback_used) {
+                    setRecStatus('warning', window.EVApp.escapeHTML(data.overpass_error || 'Live OpenStreetMap unavailable; using database stations only.'));
+                } else {
+                    setRecStatus('success', `Recommendations generated for <strong>${window.EVApp.escapeHTML(data.district.name)}</strong> district using <strong>${window.EVApp.escapeHTML(data.vehicle.vehicle_name)}</strong> (${data.vehicle.efficiency_km_per_kwh} km/kWh).`);
+                }
+
+                document.getElementById('sum-remaining').textContent = data.battery.remaining_energy_kwh + ' kWh';
+                document.getElementById('sum-range').textContent = data.battery.estimated_range_km + ' km';
+                document.getElementById('sum-safe-range').textContent = data.battery.safe_range_km + ' km';
+                document.getElementById('sum-required').textContent = data.battery.required_energy_kwh + ' kWh';
+
+                if (data.warning) {
+                    recWarning.textContent = data.warning;
+                    recWarning.classList.remove('hidden');
+                } else {
+                    recWarning.classList.add('hidden');
+                }
+
+                recList.innerHTML = '';
+                if (data.recommendations.length) {
+                    data.recommendations.forEach(s => recList.appendChild(buildRecCard(s, pos.lat, pos.lon)));
+                } else {
+                    recList.innerHTML = '<div class="empty-state">No safe, compatible charging stations found in range.</div>';
+                }
+
+                otherList.innerHTML = '';
+                if (data.other_stations && data.other_stations.length) {
+                    otherWrap.classList.remove('hidden');
+                    data.other_stations.forEach(s => otherList.appendChild(buildRecCard(s, pos.lat, pos.lon)));
+                } else {
+                    otherWrap.classList.add('hidden');
+                }
+
+                recDisclaimer.textContent = data.disclaimer;
+                recSummary.classList.remove('hidden');
+            } catch (err) {
+                setRecStatus('danger', window.EVApp.escapeHTML(err.message));
+            } finally {
+                recSubmitBtn.disabled = false;
+            }
+        });
+    }
+
+    // Standalone Calculator
+    const calcForm = document.getElementById('calc-form');
+    const calcOutput = document.getElementById('calc-output');
+    if (calcForm) {
+        calcForm.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const escape = window.EVApp.escapeHTML;
+            const payload = {
+                battery_capacity: document.getElementById('calc-cap').value,
+                current_battery: document.getElementById('calc-cur').value,
+                target_battery: document.getElementById('calc-tgt').value,
+                price_per_kwh: document.getElementById('calc-price').value || null,
+                station_power_kw: document.getElementById('calc-sp').value || null,
+                vehicle_power_kw: document.getElementById('calc-vp').value || null
+            };
+            const resp = await fetch('/api/estimate-charging', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': window.EVApp.getCsrfToken()
+                },
+                body: JSON.stringify(payload)
+            });
+            const data = await resp.json();
+            calcOutput.classList.remove('hidden');
+            if (!resp.ok || !data.success) {
+                calcOutput.className = 'alert alert-danger';
+                calcOutput.textContent = data.error || 'Invalid input.';
+                return;
+            }
+            calcOutput.className = 'alert alert-success';
+            calcOutput.innerHTML =
+                `<strong>Required Energy:</strong> ${escape(data.required_energy_kwh)} kWh<br>` +
+                `<strong>Estimated Cost:</strong> ${escape(data.cost_estimate.label)}<br>` +
+                `<strong>Estimated Time:</strong> ${escape(data.time_estimate.label)}<br>` +
+                `<span style="font-size:0.84rem;">${escape(data.time_estimate.note)}</span>`;
+        });
+    }
+</script>
+{% endblock %}
+

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}My Reports — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>Station Issue Reports</h1>
+        <p>Help keep station data accurate. Submitted reports are reviewed by an administrator before any official station data is updated.</p>
+    </div>
+
+    <div class="form-container wide">
+        <h2>Submit a Station Report</h2>
+        <p>Select a manually stored station or enter an OpenStreetMap station ID / name.</p>
+
+        <form method="POST" action="{{ url_for('reports.submit_report') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="station_id">Database Station (optional)</label>
+                    <select id="station_id" name="station_id">
+                        <option value="">-- Select if listed in database --</option>
+                        {% for s in stations %}
+                            <option value="{{ s.id }}" {% if prefill_station_id == (s.id | string) %}selected{% endif %}>
+                                {{ s.station_name }} ({{ s.location }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="osm_id">OpenStreetMap ID (optional)</label>
+                    <input type="text" id="osm_id" name="osm_id" value="{{ prefill_osm_id }}"
+                           placeholder="e.g., node/123456789" maxlength="64">
+                </div>
+
+                <div class="form-group">
+                    <label for="station_name">Station Name</label>
+                    <input type="text" id="station_name" name="station_name" value="{{ prefill_station_name }}"
+                           placeholder="Station name for reference" maxlength="150">
+                </div>
+
+                <div class="form-group">
+                    <label for="report_type">Report Type *</label>
+                    <select id="report_type" name="report_type" required>
+                        <option value="">Select Issue Type</option>
+                        {% for rtype in report_types %}
+                            <option value="{{ rtype }}">{{ rtype }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="description">Description *</label>
+                <textarea id="description" name="description" minlength="10" maxlength="1500"
+                          placeholder="Describe the issue clearly (minimum 10 characters)..." required></textarea>
+            </div>
+
+            <button type="submit">Submit Report</button>
+        </form>
+    </div>
+
+    <h2 style="color: #0f2e2b; margin-bottom: 12px;">My Submitted Reports ({{ reports | length }})</h2>
+
+    {% if reports %}
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Station</th>
+                        <th>Issue Type</th>
+                        <th>Description</th>
+                        <th>Status</th>
+                        <th>Submitted</th>
+                        <th>Admin Notes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in reports %}
+                        <tr>
+                            <td>#{{ r.id }}</td>
+                            <td>
+                                {{ r.station_name or r.db_station_name or 'Unnamed Station' }}
+                                {% if r.osm_id %}<br><small style="color:#5b6b7a;">{{ r.osm_id }}</small>{% endif %}
+                            </td>
+                            <td>{{ r.report_type }}</td>
+                            <td>{{ r.description }}</td>
+                            <td>
+                                {% if r.report_status == 'Resolved' %}
+                                    <span class="badge badge-success">{{ r.report_status }}</span>
+                                {% elif r.report_status == 'Rejected' %}
+                                    <span class="badge badge-danger">{{ r.report_status }}</span>
+                                {% elif r.report_status == 'Under Review' %}
+                                    <span class="badge badge-info">{{ r.report_status }}</span>
+                                {% else %}
+                                    <span class="badge badge-warning">{{ r.report_status }}</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ r.report_date }}</td>
+                            <td>{{ r.admin_notes or '-' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">You have not submitted any reports yet.</div>
+    {% endif %}
+</div>
+{% endblock %}
+

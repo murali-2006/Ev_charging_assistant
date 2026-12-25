@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+{% block title %}Admin Dashboard — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>Admin Dashboard</h1>
+        <p>Manage verified EV charging stations, monitor totals, and review user-submitted station reports.</p>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Registered Users</div>
+            <div class="stat-value">{{ stats.total_users }}</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Registered Vehicles</div>
+            <div class="stat-value">{{ stats.total_vehicles }}</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Manual DB Stations</div>
+            <div class="stat-value">{{ stats.total_stations }}</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Pending Reports</div>
+            <div class="stat-value">{{ stats.pending_reports }}</div>
+        </div>
+    </div>
+
+    <div class="form-container wide">
+        <h2>Add New Charging Station</h2>
+        <p>Manually stored stations are combined with OpenStreetMap results and used as fallback if Overpass is unavailable.</p>
+
+        <form action="{{ url_for('stations.add_station') }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="station_name">Station Name *</label>
+                    <input type="text" id="station_name" name="station_name" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="operator">Operator</label>
+                    <input type="text" id="operator" name="operator" placeholder="e.g., Tata Power">
+                </div>
+
+                <div class="form-group">
+                    <label for="location">Location Address *</label>
+                    <input type="text" id="location" name="location" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="district_code">District *</label>
+                    <select id="district_code" name="district_code" required>
+                        {% for d in districts %}
+                            <option value="{{ d.code }}" {% if d.code == 'tiruppur' %}selected{% endif %}>
+                                {{ d.name }} ({{ 'Enabled' if d.enabled else 'Disabled' }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="latitude">Latitude</label>
+                    <input type="number" step="any" min="-90" max="90" id="latitude" name="latitude" placeholder="e.g., 11.1085">
+                </div>
+
+                <div class="form-group">
+                    <label for="longitude">Longitude</label>
+                    <input type="number" step="any" min="-180" max="180" id="longitude" name="longitude" placeholder="e.g., 77.3411">
+                </div>
+
+                <div class="form-group">
+                    <label for="charger_type">Charger Type *</label>
+                    <select id="charger_type" name="charger_type" required>
+                        <option value="">Select Charger Type</option>
+                        {% for conn in connector_options %}
+                            <option value="{{ conn }}">{{ conn }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="charging_speed">Charging Speed (kW) *</label>
+                    <input type="number" step="0.1" id="charging_speed" name="charging_speed" min="0.5" max="1000" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="availability">Availability *</label>
+                    <select id="availability" name="availability" required>
+                        <option value="Available">Available</option>
+                        <option value="Unavailable">Unavailable</option>
+                        <option value="Unknown">Unknown</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="price_per_kwh">Verified Price (₹ / kWh)</label>
+                    <input type="number" step="0.01" min="0" max="500" id="price_per_kwh" name="price_per_kwh"
+                           placeholder="Leave blank if unverified">
+                </div>
+
+                <div class="form-group">
+                    <label for="osm_id">Linked OSM ID (optional)</label>
+                    <input type="text" id="osm_id" name="osm_id" placeholder="e.g., node/123456">
+                    <span class="form-hint">Prevents duplicates with OpenStreetMap.</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="source_name">Source Name</label>
+                    <input type="text" id="source_name" name="source_name" placeholder="e.g., OnePlug EV Official">
+                </div>
+
+                <div class="form-group">
+                    <label for="source_url">Source URL</label>
+                    <input type="url" id="source_url" name="source_url" placeholder="https://...">
+                </div>
+
+                <div class="form-group">
+                    <label for="verification_status">Verification Status *</label>
+                    <select id="verification_status" name="verification_status" required>
+                        <option value="NEEDS_REVIEW" selected>NEEDS_REVIEW</option>
+                        <option value="VERIFIED">VERIFIED</option>
+                        <option value="REJECTED">REJECTED</option>
+                    </select>
+                    <span class="form-hint">Only VERIFIED stations appear to drivers as confirmed locations.</span>
+                </div>
+            </div>
+
+            <button type="submit">Add Station</button>
+        </form>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <h2 style="color:#0f2e2b;">Manage Stations ({{ stations | length }} shown)</h2>
+        <div class="station-actions" style="margin-top:0;">
+            <a href="{{ url_for('stations.admin', status='all') }}" class="btn btn-sm {% if status_filter == 'ALL' %}btn{% else %}btn-secondary{% endif %}">All ({{ stats.total_stations }})</a>
+            <a href="{{ url_for('stations.admin', status='verified') }}" class="btn btn-sm {% if status_filter == 'VERIFIED' %}btn{% else %}btn-secondary{% endif %}">Verified ({{ stats.verified_stations }})</a>
+            <a href="{{ url_for('stations.admin', status='needs_review') }}" class="btn btn-sm {% if status_filter == 'NEEDS_REVIEW' %}btn{% else %}btn-secondary{% endif %}">Needs Review ({{ stats.needs_review_stations }})</a>
+            <a href="{{ url_for('stations.admin', status='rejected') }}" class="btn btn-sm {% if status_filter == 'REJECTED' %}btn{% else %}btn-secondary{% endif %}">Rejected ({{ stats.rejected_stations }})</a>
+        </div>
+    </div>
+
+    <div class="stations-grid" style="margin-bottom: 36px;">
+        {% if stations %}
+            {% for station in stations %}
+                {% set v_status = station.verification_status or ('VERIFIED' if station.verified else 'NEEDS_REVIEW') %}
+                <div class="station-card">
+                    <div>
+                        <div class="station-meta">
+                            {% if v_status == 'VERIFIED' and station.verified %}
+                                <span class="badge badge-success">VERIFIED</span>
+                            {% elif v_status == 'REJECTED' %}
+                                <span class="badge badge-danger">REJECTED</span>
+                            {% else %}
+                                <span class="badge badge-warning">NEEDS_REVIEW</span>
+                            {% endif %}
+                            <span class="badge badge-neutral">{{ station.district_code or 'tiruppur' }}</span>
+                            <span class="badge {% if station.availability == 'Available' %}badge-success{% elif station.availability == 'Unavailable' %}badge-danger{% else %}badge-warning{% endif %}">
+                                {{ station.availability }}
+                            </span>
+                        </div>
+                        <h3>{{ station.station_name }}</h3>
+                        <p><strong>Location:</strong> {{ station.location }}</p>
+                        <p><strong>Operator:</strong> {{ station.operator or 'Not specified' }}</p>
+                        <p><strong>Coords:</strong> {{ station.latitude }}, {{ station.longitude }}</p>
+                        <p><strong>Charger:</strong> {{ station.charger_type }} ({{ station.charging_speed }} kW)</p>
+                        <p><strong>Price:</strong> {{ '₹' ~ station.price_per_kwh ~ '/kWh' if station.price_per_kwh is not none else 'Unavailable' }}</p>
+                        {% if station.osm_id %}
+                            <p><strong>OSM ID:</strong> {{ station.osm_id }}</p>
+                        {% endif %}
+                        {% if station.source_name or station.source_url %}
+                            <p><strong>Source:</strong>
+                                {% if station.source_url %}
+                                    <a href="{{ station.source_url }}" target="_blank" rel="noopener noreferrer">{{ station.source_name or station.source_url }}</a>
+                                {% else %}
+                                    {{ station.source_name }}
+                                {% endif %}
+                            </p>
+                        {% endif %}
+                        {% if station.verified_at %}
+                            <p><small style="color:#5b6b7a;">Verified at: {{ station.verified_at }}</small></p>
+                        {% endif %}
+                    </div>
+
+                    <div class="station-actions">
+                        {% if v_status != 'VERIFIED' %}
+                            <form action="{{ url_for('stations.review_station', station_id=station.id) }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="verification_status" value="VERIFIED">
+                                <button type="submit" class="btn-sm">Approve</button>
+                            </form>
+                        {% endif %}
+                        {% if v_status != 'REJECTED' %}
+                            <form action="{{ url_for('stations.review_station', station_id=station.id) }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="verification_status" value="REJECTED">
+                                <button type="submit" class="btn-secondary btn-sm">Reject</button>
+                            </form>
+                        {% endif %}
+                        <a href="{{ url_for('stations.edit_station', station_id=station.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                        <form action="{{ url_for('stations.delete_station', station_id=station.id) }}"
+                              method="POST"
+                              onsubmit="return confirm('Delete this station permanently?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn-danger btn-sm">Delete</button>
+                        </form>
+                    </div>
+                </div>
+            {% endfor %}
+        {% else %}
+            <div class="empty-state">No charging stations match this filter.</div>
+        {% endif %}
+    </div>
+
+    <section id="reports-section" style="margin-bottom: 36px;">
+        <h2 style="color: #0f2e2b; margin-bottom: 12px;">User Submitted Reports ({{ reports | length }})</h2>
+        {% if reports %}
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Reporter</th>
+                            <th>Station</th>
+                            <th>Issue</th>
+                            <th>Description</th>
+                            <th>Status / Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in reports %}
+                            <tr>
+                                <td>#{{ r.id }}<br><small style="color:#5b6b7a;">{{ r.report_date }}</small></td>
+                                <td>{{ r.reporter_name }}<br><small style="color:#5b6b7a;">{{ r.reporter_email }}</small></td>
+                                <td>
+                                    {{ r.station_name or r.db_station_name or 'Unnamed' }}
+                                    {% if r.station_id %}<br><small>DB #{{ r.station_id }}</small>{% endif %}
+                                    {% if r.osm_id %}<br><small>{{ r.osm_id }}</small>{% endif %}
+                                </td>
+                                <td>{{ r.report_type }}</td>
+                                <td style="max-width: 240px;">{{ r.description }}</td>
+                                <td style="min-width: 220px;">
+                                    <form method="POST" action="{{ url_for('reports.update_report_status', report_id=r.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <div style="display:flex;flex-direction:column;gap:6px;">
+                                            <select name="report_status" style="padding:6px 8px;border:1px solid #cbd5d3;border-radius:6px;">
+                                                {% for st in report_statuses %}
+                                                    <option value="{{ st }}" {% if r.report_status == st %}selected{% endif %}>{{ st }}</option>
+                                                {% endfor %}
+                                            </select>
+                                            <input type="text" name="admin_notes" value="{{ r.admin_notes or '' }}"
+                                                   placeholder="Admin notes (optional)"
+                                                   style="padding:6px 8px;border:1px solid #cbd5d3;border-radius:6px;">
+                                            <button type="submit" class="btn-sm">Save Status</button>
+                                        </div>
+                                    </form>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="empty-state">No user reports submitted yet.</div>
+        {% endif %}
+    </section>
+
+    <section>
+        <h2 style="color: #0f2e2b; margin-bottom: 12px;">Configured Districts</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>District</th>
+                        <th>State</th>
+                        <th>Default Radius</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in districts %}
+                        <tr>
+                            <td><code>{{ d.code }}</code></td>
+                            <td>{{ d.name }}</td>
+                            <td>{{ d.state }}</td>
+                            <td>{{ (d.default_radius_m / 1000) | int }} km</td>
+                            <td>
+                                {% if d.enabled %}
+                                    <span class="badge badge-success">Enabled</span>
+                                {% else %}
+                                    <span class="badge badge-neutral">Planned / Disabled</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+{% endblock %}

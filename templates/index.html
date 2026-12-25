@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Smart EV Charging Assistant{% endblock %}
+
+{% block content %}
+<section class="hero">
+    <span class="hero-pill">Now Serving Tiruppur District &bull; Multi-District Ready</span>
+    <h1>Find Reliable EV Charging Stations Around Your Live Location</h1>
+    <p>
+        Detect your current GPS location, discover nearby charging stations from OpenStreetMap
+        and verified database records, check connector compatibility, and get battery-based
+        smart recommendations with cost and charging time estimates.
+    </p>
+
+    <div class="hero-actions">
+        <a href="{{ url_for('stations.stations') }}" class="btn">Find Nearby Stations</a>
+        {% if session.get('user_id') %}
+            <a href="{{ url_for('recommendation.recommendations') }}" class="btn btn-secondary">Smart Recommendations</a>
+        {% else %}
+            <a href="{{ url_for('user.register') }}" class="btn btn-secondary">Create Free Account</a>
+        {% endif %}
+    </div>
+
+    <div class="features-grid">
+        <div class="feature-card">
+            <h3>District-Accurate GPS Search</h3>
+            <p>Uses real polygon boundaries for Tiruppur district with live browser GPS detection and distance sorting.</p>
+        </div>
+        <div class="feature-card">
+            <h3>Vehicle Compatibility</h3>
+            <p>Matches your saved EV connector (CCS2, Type 2, CHAdeMO &amp; more) against station socket details transparently.</p>
+        </div>
+        <div class="feature-card">
+            <h3>Battery-Aware Recommendations</h3>
+            <p>Calculates remaining range with a safety buffer, prioritizing compatible and reachable stations first.</p>
+        </div>
+        <div class="feature-card">
+            <h3>Cost, Time &amp; Issue Reports</h3>
+            <p>Estimates charging cost and duration honestly, and lets drivers flag inaccurate or closed stations for review.</p>
+        </div>
+    </div>
+</section>
+{% endblock %}

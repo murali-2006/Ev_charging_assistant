@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}My Vehicles — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>My Electric Vehicles</h1>
+        <p>Add, update, delete, or select your active EV for compatibility checks and smart recommendations.</p>
+    </div>
+
+    <div class="form-container wide">
+        <h2>{% if editing_vehicle %}Edit Vehicle{% else %}Add New Vehicle{% endif %}</h2>
+        <p>
+            {% if editing_vehicle %}
+                Update details for <strong>{{ editing_vehicle.vehicle_name }}</strong>.
+            {% else %}
+                Store your EV details. Maximum charging power and efficiency are optional and improve estimates.
+            {% endif %}
+        </p>
+
+        <form method="POST"
+              action="{{ url_for('vehicle.edit_vehicle', vehicle_id=editing_vehicle.id) if editing_vehicle else url_for('vehicle.vehicle') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="vehicle_name">Vehicle Name *</label>
+                    <input type="text" id="vehicle_name" name="vehicle_name"
+                           value="{{ editing_vehicle.vehicle_name if editing_vehicle else '' }}"
+                           placeholder="e.g., Tata Nexon EV Max" minlength="2" maxlength="100" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="battery_capacity">Battery Capacity (kWh) *</label>
+                    <input type="number" step="0.1" min="1" max="300"
+                           id="battery_capacity" name="battery_capacity"
+                           value="{{ editing_vehicle.battery_capacity if editing_vehicle else '' }}"
+                           placeholder="e.g., 40.5" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="connector_type">Connector Type *</label>
+                    {% set current_conn = editing_vehicle.connector_type if editing_vehicle else '' %}
+                    {% set is_custom_conn = current_conn and current_conn not in connector_options %}
+                    <select id="connector_type" name="connector_type" required>
+                        <option value="">Select Connector Type</option>
+                        {% for conn in connector_options %}
+                            <option value="{{ conn }}"
+                                {% if current_conn == conn or (conn == 'Other' and is_custom_conn) %}selected{% endif %}>
+                                {{ conn }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group {% if not is_custom_conn %}hidden{% endif %}" id="other-connector-group">
+                    <label for="other_connector">Specify Connector Type</label>
+                    <input type="text" id="other_connector" name="other_connector"
+                           value="{{ current_conn if is_custom_conn else '' }}"
+                           placeholder="e.g., IEC 60309">
+                </div>
+
+                <div class="form-group">
+                    <label for="max_charging_power">Max Charging Power (kW)</label>
+                    <input type="number" step="0.1" min="0.5" max="500"
+                           id="max_charging_power" name="max_charging_power"
+                           value="{{ editing_vehicle.max_charging_power if (editing_vehicle and editing_vehicle.max_charging_power is not none) else '' }}"
+                           placeholder="e.g., 50">
+                    <span class="form-hint">Optional — used for charging time estimation.</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="efficiency_km_per_kwh">Estimated Efficiency (km/kWh)</label>
+                    <input type="number" step="0.1" min="1" max="30"
+                           id="efficiency_km_per_kwh" name="efficiency_km_per_kwh"
+                           value="{{ editing_vehicle.efficiency_km_per_kwh if (editing_vehicle and editing_vehicle.efficiency_km_per_kwh is not none) else '' }}"
+                           placeholder="Default: {{ default_efficiency }} km/kWh">
+                    <span class="form-hint">Optional — leave blank to use default {{ default_efficiency }} km/kWh.</span>
+                </div>
+            </div>
+
+            {% if not editing_vehicle %}
+                <div class="form-group">
+                    <label class="checkbox-row">
+                        <input type="checkbox" name="set_active" value="1" {% if not vehicles %}checked{% endif %}>
+                        Set as my active vehicle
+                    </label>
+                </div>
+            {% endif %}
+
+            <div class="station-actions">
+                <button type="submit">{% if editing_vehicle %}Update Vehicle{% else %}Save Vehicle{% endif %}</button>
+                {% if editing_vehicle %}
+                    <a href="{{ url_for('vehicle.vehicle') }}" class="btn btn-secondary">Cancel</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    <h2 style="color: #0f2e2b; margin-bottom: 14px;">Saved Vehicles ({{ vehicles | length }})</h2>
+
+    <div class="stations-grid">
+        {% set has_explicit_active = (vehicles | selectattr('is_active') | list | length) > 0 %}
+        {% if vehicles %}
+            {% for v in vehicles %}
+                {% set is_effective_active = v.is_active or (loop.first and not has_explicit_active) %}
+                <div class="station-card">
+                    <div>
+                        <div class="station-meta">
+                            {% if v.is_active %}
+                                <span class="badge badge-success">Active Vehicle</span>
+                            {% elif is_effective_active %}
+                                <span class="badge badge-info">Active (Default)</span>
+                            {% else %}
+                                <span class="badge badge-neutral">Saved</span>
+                            {% endif %}
+                            <span class="badge badge-info">{{ v.connector_type }}</span>
+                        </div>
+                        <h3>{{ v.vehicle_name }}</h3>
+                        <p><strong>Battery Capacity:</strong> {{ v.battery_capacity }} kWh</p>
+                        <p><strong>Connector:</strong> {{ v.connector_type }}</p>
+                        <p>
+                            <strong>Max Charging Power:</strong>
+                            {% if v.max_charging_power %}
+                                {{ v.max_charging_power }} kW
+                            {% else %}
+                                Not specified
+                            {% endif %}
+                        </p>
+                        <p>
+                            <strong>Efficiency Estimate:</strong>
+                            {% if v.efficiency_km_per_kwh %}
+                                {{ v.efficiency_km_per_kwh }} km/kWh
+                            {% else %}
+                                Default ({{ default_efficiency }} km/kWh)
+                            {% endif %}
+                        </p>
+                    </div>
+
+                    <div class="station-actions">
+                        {% if not v.is_active %}
+                            <form method="POST" action="{{ url_for('vehicle.select_vehicle', vehicle_id=v.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn-sm">Set Active</button>
+                            </form>
+                        {% endif %}
+                        <a href="{{ url_for('vehicle.edit_vehicle', vehicle_id=v.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                        <form method="POST" action="{{ url_for('vehicle.delete_vehicle', vehicle_id=v.id) }}"
+                              onsubmit="return confirm('Delete this vehicle?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn-danger btn-sm">Delete</button>
+                        </form>
+                    </div>
+                </div>
+            {% endfor %}
+        {% else %}
+            <div class="empty-state">
+                No vehicles saved yet. Add your first EV above to unlock compatibility checks and smart recommendations.
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const connSelect = document.getElementById('connector_type');
+    const otherGroup = document.getElementById('other-connector-group');
+    if (connSelect && otherGroup) {
+        connSelect.addEventListener('change', function () {
+            otherGroup.classList.toggle('hidden', connSelect.value !== 'Other');
+        });
+    }
+</script>
+{% endblock %}
